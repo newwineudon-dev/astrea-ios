@@ -1,0 +1,72 @@
+name: Astrea
+options:
+  bundleIdPrefix: dev.astrea
+  deploymentTarget:
+    iOS: "16.0"
+  developmentLanguage: th
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: "1"
+targets:
+  Astrea:
+    type: application
+    platform: iOS
+    sources:
+      - path: Astrea
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.astrea.sky
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        INFOPLIST_FILE: Astrea/Info.plist
+    info:
+      path: Astrea/Info.plist
+      properties:
+        CFBundleDisplayName: ASTRÉA
+        CFBundleDevelopmentRegion: th
+        LSRequiresIPhoneOS: true
+        ITSAppUsesNonExemptEncryption: false
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UIAppFonts:
+          - plex_thai_light.ttf
+          - plex_thai_regular.ttf
+          - plex_thai_medium.ttf
+          - plex_thai_semibold.ttf
+          - trirong_light_italic.ttf
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UIUserInterfaceStyle: Dark
+        NSCameraUsageDescription: ใช้กล้องเพื่อซ้อนแผนที่ดาวบนภาพท้องฟ้าจริง ภาพแสดงบนจอเท่านั้น ไม่มีการบันทึกหรือส่งออก
+        NSLocationWhenInUseUsageDescription: ใช้ตำแหน่งเพื่อคำนวณท้องฟ้า ณ ที่ที่คุณอยู่ และหาทิศเหนือจริงสำหรับโหมดกล้อง ข้อมูลเก็บไว้ในเครื่องเท่านั้น
+        NSMotionUsageDescription: ใช้เซนเซอร์ทิศทางเพื่อหมุนท้องฟ้าตามที่โทรศัพท์หันไป
+  AstreaTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: AstreaTests
+    dependencies:
+      - target: Astrea
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: dev.astrea.sky.tests
+schemes:
+  Astrea:
+    build:
+      targets:
+        Astrea: all
+        AstreaTests: [test]
+    test:
+      targets:
+        - AstreaTests

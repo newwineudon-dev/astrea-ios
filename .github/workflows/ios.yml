@@ -1,0 +1,76 @@
+name: iOS build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Generate Xcode project
+        run: |
+          brew install xcodegen
+          xcodegen generate
+          xcodebuild -version
+
+      - name: Pick a simulator
+        id: sim
+        run: |
+          UDID=$(xcrun simctl list devices available -j | python3 -c "import json,sys;d=json.load(sys.stdin)['devices'];ios=[k for k in d if 'iOS' in k];ios.sort(key=lambda k:[int(x) for x in k.split('iOS-')[1].split('-')]);print([x['udid'] for x in d[ios[-1]] if x['name'].startswith('iPhone') and 'Pro Max' not in x['name']][-1])")
+          echo "udid=$UDID" >> "$GITHUB_OUTPUT"
+          xcrun simctl list devices | grep "$UDID"
+
+      - name: Unit tests
+        run: |
+          set -o pipefail
+          mkdir -p build
+          xcodebuild test -project Astrea.xcodeproj -scheme Astrea -destination "id=${{ steps.sim.outputs.udid }}" \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO | tee build/test.log | grep -E "error:|warning: .*Astrea/|Test Case|Executed|\*\* TEST" || true
+          grep -q "\*\* TEST SUCCEEDED \*\*" build/test.log
+
+      - name: Screenshots in the simulator
+        run: |
+          UDID=${{ steps.sim.outputs.udid }}
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl status_bar "$UDID" override --time 20:00 --batteryLevel 100 --cellularBars 4
+          APP=$(find build/Build/Products -name Astrea.app -path "*iphonesimulator*" | head -1)
+          xcrun simctl install "$UDID" "$APP"
+          mkdir -p shots
+          shoot() { xcrun simctl terminate "$UDID" dev.astrea.sky || true; xcrun simctl launch "$UDID" dev.astrea.sky "$@"; sleep 10; }
+          shoot;                                    xcrun simctl io "$UDID" screenshot shots/1-moon.png
+          shoot -tab sky;                           xcrun simctl io "$UDID" screenshot shots/2-sky.png
+          shoot -tab sky -screenshotSelect;         xcrun simctl io "$UDID" screenshot shots/3-sky-info.png
+          shoot -tab calendar;                      xcrun simctl io "$UDID" screenshot shots/4-calendar.png
+          shoot -tab about;                         xcrun simctl io "$UDID" screenshot shots/5-about.png
+
+      - name: Build unsigned IPA (sign it yourself to install)
+        run: |
+          set -o pipefail
+          xcodebuild archive -project Astrea.xcodeproj -scheme Astrea -configuration Release -sdk iphoneos \
+            -destination "generic/platform=iOS" -archivePath build/Astrea.xcarchive \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" | grep -E "error:|\*\* ARCHIVE" || true
+          mkdir -p Payload && cp -R build/Astrea.xcarchive/Products/Applications/Astrea.app Payload/
+          zip -qry Astrea-unsigned.ipa Payload
+          ls -la Astrea-unsigned.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: shots/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Astrea-unsigned-ipa
+          path: Astrea-unsigned.ipa
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: logs
+          path: build/*.log

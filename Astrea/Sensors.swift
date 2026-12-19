@@ -38,7 +38,7 @@ final class Motion: ObservableObject {
         let dx = enu(R.m11, R.m12, R.m13), dy = enu(R.m21, R.m22, R.m23), dz = enu(R.m31, R.m32, R.m33)
         let nf = -dz
         let nu: V3
-        switch Self.interfaceOrientation {
+        switch MainActor.assumeIsolated({ Motion.interfaceOrientation }) {
         case .landscapeRight: nu = dx
         case .landscapeLeft: nu = -dx
         case .portraitUpsideDown: nu = -dy
@@ -49,7 +49,7 @@ final class Motion: ObservableObject {
         u = u.map { ($0 + (nu - $0) * 0.3).unit } ?? nu
     }
 
-    static var interfaceOrientation: UIInterfaceOrientation {
+    @MainActor static var interfaceOrientation: UIInterfaceOrientation {
         (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.interfaceOrientation ?? .portrait
     }
 }

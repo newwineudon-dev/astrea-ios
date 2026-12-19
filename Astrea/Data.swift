@@ -10,13 +10,45 @@ func hexColor(_ s: String) -> Color {
 }
 
 struct Star: Identifiable {
-    let id: String, th: String, raH: Double, dec: Double, mag: Double
-    let color: Color, ly: Double?, con: String?
+    let id: String, th: String, proper: String, ra: Double, dec: Double, mag: Double, bv: Double, ly: Double, conId: String, desig: String
+    /// Unit vector for the J2000 equator.
     let v: SIMD3<Double>
-    var name: String { th.isEmpty ? id : th }
+    let color: Color
+    var name: String { !th.isEmpty ? th : !proper.isEmpty ? proper : desig }
+    var named: Bool { !th.isEmpty || !proper.isEmpty }
+    static func color(_ bv: Double) -> Color {
+        switch bv {
+        case ..<(-0.1): return hexColor("A9C4FF")
+        case ..<0.15: return hexColor("CBDCFF")
+        case ..<0.45: return hexColor("F1F4FF")
+        case ..<0.75: return hexColor("FFF4DC")
+        case ..<1.1: return hexColor("FFE3B3")
+        case ..<1.45: return hexColor("FFCB91")
+        default: return hexColor("FFAD78")
+        }
+    }
+    var colorName: String {
+        switch bv {
+        case ..<(-0.1): return "น้ำเงินขาว ร้อนมาก"
+        case ..<0.3: return "ขาว"
+        case ..<0.6: return "ขาวอมเหลือง"
+        case ..<0.9: return "เหลือง คล้ายดวงอาทิตย์"
+        case ..<1.4: return "ส้ม เย็นกว่าดวงอาทิตย์"
+        default: return "แดงส้ม ดาวอุณหภูมิต่ำ"
+        }
+    }
 }
 
-struct Constellation { let name: String; let lines: [(String, String)] }
+/// One of the 88 constellations; lines are J2000 unit vectors.
+struct Constellation { let id: String, name: String; let center: SIMD3<Double>; let lines: [[SIMD3<Double>]]; let rank: Int }
+
+/// A named place on the Moon: kind is m (mare), c (crater) or s (landing site). Size is its radius in degrees.
+struct Feature: Identifiable {
+    let id: Int, name: String, kind: String, lat: Double, lon: Double, size: Double, about: String, photo: Photo?
+    /// Unit vector on the Moon: x east, y north, z towards the mean Earth direction.
+    var v: SIMD3<Double> { SIMD3(Astro.sind(lon) * Astro.cosd(lat), Astro.sind(lat), Astro.cosd(lon) * Astro.cosd(lat)) }
+}
+
 struct Planet: Identifiable { let id: String, th: String, color: Color, mag: Double }
 struct Photo { let key: String, caption: String, credit: String, url: String }
 
@@ -24,63 +56,49 @@ struct Photo { let key: String, caption: String, credit: String, url: String }
 final class Catalog {
     let stars: [Star]
     let byId: [String: Star]
-    let index: [String: Int]
     let constellations: [Constellation]
+    let conName: [String: String]
     let planets: [Planet]
     let photos: [String: Photo]
-    /// Milky Way glow sprites: (unit vector, radius in radians, alpha).
-    let milkyWay: [(SIMD3<Double>, Double, Double)]
-    /// Faint background stars: (unit vector, alpha).
-    let faint: [(SIMD3<Double>, Double)]
+    let features: [Feature]
 
     init() {
-        let j = (try? JSONSerialization.jsonObject(with: Data(contentsOf: resourceURL("sky", "json")!))) as? [String: Any] ?? [:]
-        let scol = j["SCOL"] as? [String: String] ?? [:], ly = j["LY"] as? [String: Double] ?? [:], scon = j["SCON"] as? [String: String] ?? [:]
-        stars = (j["STARS"] as? [[Any]] ?? []).map { s in
-            let id = s[0] as! String, ra = (s[2] as! NSNumber).doubleValue, dec = (s[3] as! NSNumber).doubleValue
-            return Star(id: id, th: s[1] as! String, raH: ra, dec: dec, mag: (s[4] as! NSNumber).doubleValue,
-                        color: scol[id].map(hexColor) ?? .white, ly: ly[id], con: scon[id], v: Astro.eqV(ra * 15, dec))
+        func json(_ n: String) -> Any? { resourceURL(n, "json").flatMap { try? Data(contentsOf: $0) }.flatMap { try? JSONSerialization.jsonObject(with: $0) } }
+        func num(_ a: Any) -> Double { (a as? NSNumber)?.doubleValue ?? 0 }
+        func str(_ a: Any) -> String { a as? String ?? "" }
+        let j = json("sky") as? [String: Any] ?? [:]
+        stars = (j["stars"] as? [[Any]] ?? []).map { s in
+            let ra = num(s[3]), dec = num(s[4]), bv = num(s[6])
+            return Star(id: str(s[0]), th: str(s[1]), proper: str(s[2]), ra: ra, dec: dec, mag: num(s[5]), bv: bv, ly: num(s[7]),
+                        conId: str(s[8]), desig: str(s[9]), v: Astro.eqV(ra, dec), color: Star.color(bv))
         }
-        byId = Dictionary(uniqueKeysWithValues: stars.map { ($0.id, $0) })
-        index = Dictionary(uniqueKeysWithValues: stars.enumerated().map { ($1.id, $0) })
-        constellations = (j["CONS"] as? [[String: Any]] ?? []).map { c in
-            Constellation(name: c["n"] as! String, lines: (c["l"] as! [[String]]).map { ($0[0], $0[1]) })
+        byId = Dictionary(stars.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        constellations = (j["cons"] as? [[Any]] ?? []).map { c in
+            let lines = (c[5] as? [[Any]] ?? []).map { l in (0..<(l.count / 2)).map { Astro.eqV(num(l[2 * $0]), num(l[2 * $0 + 1])) } }
+            return Constellation(id: str(c[0]), name: str(c[1]), center: Astro.eqV(num(c[3]), num(c[4])), lines: lines, rank: Int(num(c[6])))
         }
-        planets = (j["PL"] as? [[Any]] ?? []).map { p in
-            Planet(id: p[0] as! String, th: p[1] as! String, color: hexColor(p[2] as! String), mag: (p[3] as! NSNumber).doubleValue)
+        conName = Dictionary(constellations.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
+        planets = (j["PL"] as? [[Any]] ?? []).map { p in Planet(id: str(p[0]), th: str(p[1]), color: hexColor(str(p[2])), mag: num(p[3])) }
+        let places = json("places_photos") as? [[String]] ?? []
+        features = (j["feat"] as? [[Any]] ?? []).enumerated().map { i, f in
+            let p = i < places.count ? Photo(key: String(format: "place_%02d", i), caption: places[i][0], credit: places[i][1], url: places[i][2]) : nil
+            return Feature(id: i, name: str(f[0]), kind: str(f[1]), lat: num(f[2]), lon: num(f[3]), size: num(f[4]), about: str(f[5]), photo: p)
         }
-        let pj = (try? JSONSerialization.jsonObject(with: Data(contentsOf: resourceURL("photos", "json")!))) as? [String: [String: String]] ?? [:]
+        let pj = json("photos") as? [String: [String: String]] ?? [:]
         photos = pj.reduce(into: [:]) { acc, kv in
             acc[kv.key] = Photo(key: kv.key, caption: kv.value["cap"] ?? "", credit: kv.value["credit"] ?? "", url: kv.value["url"] ?? "")
         }
-        // Same seeded generator as the web page, so the sky looks the same.
-        var seed: Int64 = 99
-        func rnd() -> Double { seed = (seed * 16807) % 2147483647; return Double(seed) / 2147483647 }
-        var fa: [(SIMD3<Double>, Double)] = []
-        for _ in 0..<1600 {
-            let z = 2 * rnd() - 1, t = rnd() * .pi * 2, q = (1 - z * z).squareRoot()
-            fa.append((SIMD3(q * cos(t), q * sin(t), z), 0.15 + pow(rnd(), 2) * 0.45))
-        }
-        faint = fa
-        var mw: [(SIMD3<Double>, Double, Double)] = []
-        for _ in 0..<850 {
-            let l = rnd() * 360, core = exp(-pow(Astro.n180(l) / 55, 2))
-            let b = (rnd() + rnd() + rnd() - 1.5) * (3 + 4 * core) * 1.6
-            let aG = 192.85948, dG = 27.12825, lN = 122.93192
-            let dec = Astro.asind(Astro.sind(b) * Astro.sind(dG) + Astro.cosd(b) * Astro.cosd(dG) * Astro.cosd(lN - l))
-            let ra = aG + Astro.atan2d(Astro.cosd(b) * Astro.sind(lN - l), Astro.sind(b) * Astro.cosd(dG) - Astro.cosd(b) * Astro.sind(dG) * Astro.cosd(lN - l))
-            let rad = (2.5 + rnd() * 4.5) * Astro.d2r
-            mw.append((Astro.eqV(ra, dec), rad, 0.012 + 0.03 * core * rnd() + 0.008))
-        }
-        milkyWay = mw
     }
+
+    /// A real photograph of a place on the Moon.
+    func placePhoto(_ f: Feature) -> UIImage? { f.photo.flatMap { photo($0.key, "webp") } }
 
     private var cache: [String: UIImage] = [:]
     private let lock = NSLock()
-    func photo(_ key: String) -> UIImage? {
+    func photo(_ key: String, _ ext: String = "jpg") -> UIImage? {
         lock.lock(); defer { lock.unlock() }
         if let c = cache[key] { return c }
-        guard let u = resourceURL(key, "jpg"), let img = UIImage(contentsOfFile: u.path) else { return nil }
+        guard let u = resourceURL(key, ext), let img = UIImage(contentsOfFile: u.path) else { return nil }
         cache[key] = img
         return img
     }

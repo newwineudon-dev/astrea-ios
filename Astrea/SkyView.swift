@@ -3,20 +3,46 @@ import simd
 
 /// Everything in the sky for one moment, as horizon-frame unit vectors.
 private struct SkyFrame {
-    let stars: [V3], faint: [V3], mw: [V3], planets: [V3]
+    let stars: [V3], lines: [[[V3]]], centers: [V3], planets: [V3]
     let sun: V3, moon: V3, sunAlt: Double, moonGeom: Astro.MoonGeom, moonAltAz: Astro.AltAz
+    let toHorizon: M3
 
-    init(_ vm: AppState, _ t: Double) {
-        let p = vm.place, m = EqToHorizon(lst: Astro.lst(t, p.lon), lat: p.lat), c = vm.catalog
+    init(_ c: Catalog, _ p: Place, _ t: Double) {
+        toHorizon = EqToHorizon(lst: Astro.lst(t, p.lon), lat: p.lat).matrix
+        let m = toHorizon * Astro.precession(t)
         stars = c.stars.map { m.apply($0.v) }
-        faint = c.faint.map { m.apply($0.0) }
-        mw = c.milkyWay.map { m.apply($0.0) }
+        lines = c.constellations.map { $0.lines.map { $0.map { m.apply($0) } } }
+        centers = c.constellations.map { m.apply($0.center) }
         planets = c.planets.map { let h = Astro.altaz($0.id, t, p.lat, p.lon); return Astro.dirV(h.az, h.alt) }
         let s = Astro.altaz("sun", t, p.lat, p.lon); sun = Astro.dirV(s.az, s.alt); sunAlt = s.alt
         let mo = Astro.altaz("moon", t, p.lat, p.lon); moon = Astro.dirV(mo.az, mo.alt); moonAltAz = mo
         moonGeom = Astro.moonGeom(t, p.lat, p.lon)
     }
 }
+
+/// Keeps the last frame, so dragging the view does not recalculate the sky.
+private final class FrameCache {
+    private var t = Double.nan, place: Place?, frame: SkyFrame?
+    func get(_ c: Catalog, _ p: Place, _ t: Double) -> SkyFrame {
+        if let frame, t == self.t, p == place { return frame }
+        let f = SkyFrame(c, p, t); self.t = t; place = p; frame = f
+        return f
+    }
+}
+
+/// Faintest star visible for this Sun altitude and zoom.
+private func starLimit(_ sunAlt: Double, _ p: Projector, _ cam: Bool) -> Double {
+    if cam { return 4.3 }
+    let base: Double
+    if sunAlt >= 0 { base = -1.2 } else if sunAlt > -6 { base = -1.2 - sunAlt / 6 * 2.7 }
+    else if sunAlt > -12 { base = 1.5 + (-sunAlt - 6) / 6 * 2.6 } else { base = min(6.2, 4.1 + (-sunAlt - 12) / 6 * 2.1) }
+    return base + (sunAlt < -6 ? max(0, log2(p.focal / (p.w * 0.48))) * 0.8 : 0)
+}
+
+private let skyColors: [(Double, [Float])] = [
+    (-18, [4, 6, 15, 14, 21, 48]), (-12, [11, 17, 44, 38, 46, 92]), (-6, [24, 36, 80, 176, 104, 88]),
+    (0, [42, 78, 140, 236, 170, 124]), (10, [46, 104, 178, 160, 200, 236]),
+]
 
 private struct Target: Equatable {
     let kind: String, id: String, name: String, v: V3
@@ -25,11 +51,11 @@ private struct Target: Equatable {
 /// Caches small Moon images by lighting direction, so the sky map stays smooth.
 private final class MoonSprites {
     private var cache: [Int: CGImage] = [:]
-    func get(i: Double, limb: Double) -> CGImage? {
+    func get(i: Double, limb: Double, g: Astro.MoonGeom) -> CGImage? {
         let key = Int((Astro.norm(limb) / 6).rounded()) * 1000 + Int((i / 3).rounded())
         if let c = cache[key] { return c }
         if cache.count > 120 { cache.removeAll() }
-        let img = MoonRenderer.shared?.render(size: 128, phaseAngle: i, limbAngle: limb)
+        let img = MoonRenderer.shared?.render(size: 128, chi: g.chi, i: g.i, body: g.body, roll: g.chi - limb)
         cache[key] = img
         return img
     }
@@ -58,16 +84,17 @@ struct SkyView: View {
     @State private var baseFov: Double?
     @State private var size = CGSize(width: 1, height: 1)
     @State private var sprites = MoonSprites()
+    @State private var frames = FrameCache()
 
     var body: some View {
-        let frame = SkyFrame(vm, vm.time)
+        let frame = frames.get(vm.catalog, vm.place, vm.time)
         ZStack {
             if cam { CameraPreview(session: camera.session).ignoresSafeArea() }
             GeometryReader { geo in
+                if !cam { SkyGL(scene: background(projector(geo.size), frame)) }
                 Canvas { ctx, sz in
                     draw(&ctx, projector(sz), frame)
                 }
-                .ignoresSafeArea()
                 .onAppear { size = geo.size }
                 .onChange(of: geo.size) { size = $0 }
                 .gesture(ar ? nil : dragZoom)
@@ -96,11 +123,11 @@ struct SkyView: View {
                     lastDrag = g.translation
                     let degPerPt = 180 / Double.pi / Projector.focal(w: size.width, fov: fov, gnomonic: false) / 1.7
                     az0 = Astro.norm(az0 - d.width * degPerPt)
-                    alt0 = min(90, max(-30, alt0 + d.height * degPerPt))
+                    alt0 = min(88, max(-70, alt0 + d.height * degPerPt))
                 }
                 .onEnded { _ in lastDrag = .zero },
             MagnificationGesture()
-                .onChanged { s in if baseFov == nil { baseFov = fov }; fov = min(160, max(25, baseFov! / s)) }
+                .onChanged { s in if baseFov == nil { baseFov = fov }; fov = min(150, max(6, (baseFov ?? fov) / Double(s))) }
                 .onEnded { _ in baseFov = nil }
         )
     }
@@ -141,7 +168,8 @@ struct SkyView: View {
         test(Target(kind: "moon", id: "moon", name: "ดวงจันทร์", v: fr.moon))
         test(Target(kind: "sun", id: "sun", name: "ดวงอาทิตย์", v: fr.sun))
         for (i, pl) in vm.catalog.planets.enumerated() { test(Target(kind: "planet", id: pl.id, name: pl.th, v: fr.planets[i])) }
-        for (i, s) in vm.catalog.stars.enumerated() { test(Target(kind: "star", id: s.id, name: s.name, v: fr.stars[i])) }
+        let lim = starLimit(fr.sunAlt, p, cam) + 0.3
+        if best == nil { for (i, s) in vm.catalog.stars.enumerated() where s.mag < lim { test(Target(kind: "star", id: s.id, name: s.name, v: fr.stars[i])) } }
         withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { sel = best }
     }
 
@@ -149,51 +177,43 @@ struct SkyView: View {
 
     private func draw(_ ctx: inout GraphicsContext, _ p: Projector, _ fr: SkyFrame) {
         let c = vm.catalog
-        let day = min(1, max(0, (fr.sunAlt + 12) / 18))
+        let lim = starLimit(fr.sunAlt, p, cam)
         let vis = cam ? 1 : 1 - min(0.93, max(0, (fr.sunAlt + 14) / 12))
-        let full = CGRect(x: 0, y: 0, width: p.w, height: p.h)
-        if !cam {
-            ctx.fill(Path(full), with: .linearGradient(Gradient(colors: [mix(0x02040A, 0x3A6EA8, day), mix(0x070B18, 0x8DB4DA, day)]),
-                                                       startPoint: .zero, endPoint: CGPoint(x: 0, y: p.h)))
-        }
-        // Milky Way: soft blue glows.
-        let mwA = vis * (cam ? 0.55 : 1)
-        for (i, s) in c.milkyWay.enumerated() {
-            guard let o = p.project(fr.mw[i]) else { continue }
-            let r = s.1 * p.focal * 1.15, a = min(1, s.2 * 2.2 * mwA)
-            ctx.fill(Path(ellipseIn: CGRect(x: o.x - r, y: o.y - r, width: 2 * r, height: 2 * r)),
-                     with: .radialGradient(Gradient(colors: [Color(red: 0.47, green: 0.62, blue: 1, opacity: a), Color(red: 0.4, green: 0.55, blue: 1, opacity: 0)]),
-                                           center: o, startRadius: 0, endRadius: r))
-        }
         let zoomB = min(2.2, max(0.8, p.focal / (p.w / 2.2)))
-        // Faint background stars.
-        var faintPath = [Double: Path]()
-        for (i, s) in c.faint.enumerated() {
-            guard let o = p.project(fr.faint[i]) else { continue }
-            let a = (s.1 * 10).rounded() / 10, r = 0.6 * zoomB
-            faintPath[a, default: Path()].addEllipse(in: CGRect(x: o.x - r, y: o.y - r, width: 2 * r, height: 2 * r))
-        }
-        for (a, path) in faintPath { ctx.fill(path, with: .color(.white.opacity(a * vis * (cam ? 0.7 : 1)))) }
-        // Constellation figures.
-        var lines = Path()
-        for con in c.constellations {
-            for (a, b) in con.lines {
-                guard let ia = c.index[a], let ib = c.index[b], let pa = p.project(fr.stars[ia]), let pb = p.project(fr.stars[ib]) else { continue }
-                lines.move(to: pa); lines.addLine(to: pb)
-            }
-        }
-        ctx.stroke(lines, with: .color(Color(red: 0.66, green: 0.75, blue: 1, opacity: (cam ? 0.55 : 0.32) * max(vis, 0.25))),
-                   style: StrokeStyle(lineWidth: cam ? 1.2 : 0.9, lineCap: .round))
+        let degW = 2 * atan(p.w / 2 / p.focal) * Astro.r2d * (p.gnomonic ? 1 : 2) // visible width
         var labelCtx = ctx
         if cam { labelCtx.addFilter(.shadow(color: .black.opacity(0.85), radius: 3, x: 0, y: 1)) }
-        // Named stars.
+        // Constellation figures.
+        for (i, con) in c.constellations.enumerated() {
+            var up = Path(), down = Path()
+            for seg in fr.lines[i] where seg.count > 1 {
+                for k in 1..<seg.count {
+                    guard let a = p.project(seg[k - 1]), let b = p.project(seg[k]) else { continue }
+                    if seg[k - 1].z < 0 && seg[k].z < 0 && !cam { down.move(to: a); down.addLine(to: b) } else { up.move(to: a); up.addLine(to: b) }
+                }
+            }
+            let dim = (con.rank == 1 ? 1 : con.rank == 2 ? 0.75 : 0.5) * max(vis, 0.25)
+            let style = StrokeStyle(lineWidth: cam ? 1.2 : 0.9, lineCap: .round)
+            ctx.stroke(up, with: .color(Color(red: 0.6, green: 0.76, blue: 1, opacity: (cam ? 0.55 : 0.34) * dim)), style: style)
+            ctx.stroke(down, with: .color(Color(red: 0.6, green: 0.76, blue: 1, opacity: 0.14 * dim)), style: style)
+            let named = con.rank == 1 && degW < 130 || con.rank == 2 && degW < 85 || degW < 55
+            if vis > 0.3, named, let o = p.project(fr.centers[i]) {
+                labelCtx.draw(Text(con.name).font(F.plex(12)).foregroundColor(Color(red: 0.6, green: 0.78, blue: 1, opacity: fr.centers[i].z < 0 ? 0.4 : 0.8)), at: o)
+            }
+        }
+        // Catalogue stars down to magnitude 5.5 (fainter ones are drawn by OpenGL). The list is sorted by brightness.
+        let nameLim = 1.5 + log2(110 / min(150, degW)) * 1.5
         for (i, s) in c.stars.enumerated() {
-            guard let o = p.project(fr.stars[i]) else { continue }
-            let r = min(4.4, max(0.7, 2.7 - 0.5 * s.mag)) * zoomB * 0.75
-            let a = min(1, max(0.08, vis * (s.mag < 2 ? 1 : 0.85)))
+            if s.mag > lim { break }
+            guard let o = p.project(fr.stars[i]), o.x > -20, o.x < p.w + 20, o.y > -20, o.y < p.h + 20 else { continue }
+            let below = fr.stars[i].z < -0.01 && !cam
+            let r = min(4.4, max(0.55, 2.7 - 0.44 * s.mag)) * zoomB * 0.75
+            let a = min(1, max(0.2, (lim - s.mag) / 1.2 + 0.25)) * (below ? 0.4 : 1)
             if s.mag < 1.6 { glow(&ctx, o, r * 4, s.color.opacity(0.35 * a)) }
             ctx.fill(Path(ellipseIn: CGRect(x: o.x - r, y: o.y - r, width: 2 * r, height: 2 * r)), with: .color(s.color.opacity(a)))
-            if s.mag < 1.3 && vis > 0.3 { label(&labelCtx, s.name, CGPoint(x: o.x + r + 4, y: o.y - r - 6), Color(red: 0.86, green: 0.89, blue: 0.96).opacity(0.8)) }
+            if s.named && s.mag < nameLim || s.mag < nameLim - 3 {
+                label(&labelCtx, s.name, CGPoint(x: o.x + r + 4, y: o.y), Color(red: 0.86, green: 0.9, blue: 0.96, opacity: below ? 0.4 : 0.85))
+            }
         }
         // Planets.
         for (i, pl) in c.planets.enumerated() {
@@ -216,15 +236,10 @@ struct SkyView: View {
             if let o2 = p.project(toward) { limb = Astro.atan2d(-(o2.x - o.x), -(o2.y - o.y)) }
             let sz = max(26, 0.52 * Astro.d2r * p.focal * 2)
             glow(&ctx, o, sz * 1.6, C.cream.opacity(0.25))
-            if let img = sprites.get(i: fr.moonGeom.i, limb: limb) {
+            if let img = sprites.get(i: fr.moonGeom.i, limb: limb, g: fr.moonGeom) {
                 ctx.draw(Image(decorative: img, scale: 1), in: CGRect(x: o.x - sz / 2, y: o.y - sz / 2, width: sz, height: sz))
             }
             label(&labelCtx, "ดวงจันทร์", CGPoint(x: o.x + sz / 2 + 6, y: o.y), C.cream)
-        }
-        // Ground: translucent, so stars below the horizon still show through.
-        if !p.gnomonic, let g = groundPath(p) {
-            ctx.fill(g, with: .linearGradient(Gradient(colors: [Color(red: 0.055, green: 0.063, blue: 0.086, opacity: 0.55), Color(red: 0.024, green: 0.027, blue: 0.035, opacity: 0.7)]),
-                                              startPoint: .zero, endPoint: CGPoint(x: 0, y: p.h)), style: FillStyle(eoFill: true))
         }
         // Horizon and compass points.
         var hz = Path(), pen = false
@@ -251,41 +266,18 @@ struct SkyView: View {
         ctx.draw(Text(s).font(F.plex(11.5)).foregroundColor(c), at: at, anchor: .leading)
     }
 
-    private func mix(_ a: UInt32, _ b: UInt32, _ t: Double) -> Color {
-        func ch(_ v: UInt32, _ s: UInt32) -> Double { Double((v >> s) & 255) / 255 }
-        return Color(red: ch(a, 16) + (ch(b, 16) - ch(a, 16)) * t, green: ch(a, 8) + (ch(b, 8) - ch(a, 8)) * t, blue: ch(a, 0) + (ch(b, 0) - ch(a, 0)) * t)
-    }
-
-    /// The below-horizon region. In a stereographic view the horizon is a circle (or a straight line).
-    private func groundPath(_ p: Projector) -> Path? {
-        let faz = hypot(p.f.x, p.f.y) > 0.05 ? Astro.atan2d(p.f.x, p.f.y) : Astro.atan2d(-p.u.x * p.f.z, -p.u.y * p.f.z)
-        guard let a = p.raw(Astro.dirV(faz - 60, 0)), let b = p.raw(Astro.dirV(faz, 0)), let c = p.raw(Astro.dirV(faz + 60, 0)) else { return nil }
-        let nadir = p.raw(V3(0, 0, -1))
-        let d = 2 * (a.x * (b.y - c.y) + b.x * (c.y - a.y) + c.x * (a.y - b.y))
-        var path = Path()
-        if abs(d) < 1e-3 {
-            let len = max(1e-3, hypot(c.x - a.x, c.y - a.y))
-            let dir = CGPoint(x: (c.x - a.x) / len, y: (c.y - a.y) / len)
-            var n = CGPoint(x: -dir.y, y: dir.x)
-            let ref = nadir ?? CGPoint(x: p.w / 2, y: p.h * 10)
-            if (ref.x - a.x) * n.x + (ref.y - a.y) * n.y < 0 { n = CGPoint(x: -n.x, y: -n.y) }
-            let e = 1e5
-            path.move(to: CGPoint(x: a.x - dir.x * e, y: a.y - dir.y * e))
-            path.addLine(to: CGPoint(x: a.x + dir.x * e, y: a.y + dir.y * e))
-            path.addLine(to: CGPoint(x: a.x + dir.x * e + n.x * e, y: a.y + dir.y * e + n.y * e))
-            path.addLine(to: CGPoint(x: a.x - dir.x * e + n.x * e, y: a.y - dir.y * e + n.y * e))
-            path.closeSubpath()
-            return path
-        }
-        let a2 = a.x * a.x + a.y * a.y, b2 = b.x * b.x + b.y * b.y, c2 = c.x * c.x + c.y * c.y
-        let ux = (a2 * (b.y - c.y) + b2 * (c.y - a.y) + c2 * (a.y - b.y)) / d
-        let uy = (a2 * (c.x - b.x) + b2 * (a.x - c.x) + c2 * (b.x - a.x)) / d
-        let r = hypot(a.x - ux, a.y - uy)
-        let oval = CGRect(x: ux - r, y: uy - r, width: 2 * r, height: 2 * r)
-        let inside = nadir.map { hypot($0.x - ux, $0.y - uy) < r } ?? false
-        if !inside { path.addRect(CGRect(x: -1e4, y: -1e4, width: p.w + 2e4, height: p.h + 2e4)) }
-        path.addEllipse(in: oval)
-        return path
+    /// Sky colour, Milky Way, faint stars and see-through ground.
+    private func background(_ p: Projector, _ fr: SkyFrame) -> GLScene? {
+        guard p.w > 2, p.h > 2 else { return nil }
+        let sa = fr.sunAlt, k = min(skyColors.count - 2, max(0, skyColors.lastIndex { $0.0 <= sa } ?? 0))
+        let (a0, c0) = skyColors[k], (a1, c1) = skyColors[k + 1], e = Float(min(1, max(0, (sa - a0) / (a1 - a0))))
+        let col = zip(c0, c1).map { ($0 + ($1 - $0) * e) / 255 }
+        let d = Double(SkyGLView.density)
+        let sky = skyValues(t: vm.time, c: M3(p.r, p.u, p.f) * fr.toHorizon, w: p.w * d, h: p.h * d, center: CGPoint(x: p.w * d / 2, y: p.h * d / 2),
+                            scale: p.focal * d, stereo: true, dens: d, limit: starLimit(sa, p, false), milky: min(1, max(0, (-10 - sa) / 8)) * 0.8,
+                            sunAmount: sa > 0 ? 0.9 : max(0, 0.8 * (1 + sa / 18)), top: Array(col[0..<3]), bottom: Array(col[3..<6]),
+                            zenith: fr.toHorizon.c, north: fr.toHorizon.b)
+        return GLScene(sky: sky, moon: nil, faintOnly: true)
     }
 
     // MARK: - Overlay
@@ -334,7 +326,7 @@ struct SkyView: View {
                     .small(12, C.ink.opacity(0.85)).frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 if !ar { Text("ลากเพื่อมองรอบ · บีบเพื่อซูม · แตะดาวเพื่อดูข้อมูล").small(12).frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 6) }
-                TimeDock(onPlace: onPlace)
+                TimeDock()
             }
         }
         .padding(10).frame(maxWidth: 640)
@@ -369,8 +361,9 @@ private struct InfoCard: View {
         case "star":
             if let s = vm.catalog.byId[target.id] {
                 out.append(("ความสว่าง", String(format: "โชติมาตร %.2f", s.mag)))
-                if let ly = s.ly { out.append(("ระยะทาง", "≈ \(ly.grouped) ปีแสง")) }
-                if let c = s.con { out.append(("กลุ่มดาว", c)) }
+                out.append(("สี", s.colorName))
+                if s.ly > 0 { out.append(("ระยะทาง", "≈ \(s.ly < 100 ? String(format: "%.1f", s.ly) : s.ly.grouped) ปีแสง")) }
+                if let c = vm.catalog.conName[s.conId] { out.append(("กลุ่มดาว", c)) }
             }
         case "planet":
             let rs = vm.riseSet(target.id)
@@ -402,7 +395,9 @@ private struct InfoCard: View {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(["star": "ดาวฤกษ์", "planet": "ดาวเคราะห์", "moon": "บริวารของโลก"][target.kind] ?? "ดาวฤกษ์ของเรา").small()
                         Text(target.name).font(F.plex(21, .medium)).foregroundStyle(C.ink)
-                        if target.kind == "star" && target.name != target.id { Text(target.id).small() }
+                        if target.kind == "star", let s = vm.catalog.byId[target.id] {
+                            Text([s.proper, s.desig].filter { !$0.isEmpty && $0 != s.name }.joined(separator: " · ")).small()
+                        }
                     }
                     Spacer()
                     Button(action: onClose) { Image(systemName: "xmark").foregroundStyle(C.mute).frame(width: 36, height: 36) }

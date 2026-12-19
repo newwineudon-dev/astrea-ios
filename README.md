@@ -24,5 +24,8 @@ Sideloadly or AltStore, or with your developer account).
 
 ## Credits
 
-Moon photo: Gregory H. Revera (CC BY-SA 3.0). Planet and star photos: see the app's About tab.
+Moon surface and relief: NASA SVS CGI Moon Kit (LRO). Milky Way: NASA SVS Deep Star Maps 2020 (Gaia DR2: ESA/Gaia/DPAC).
+Stars: [HYG Database](https://codeberg.org/astronexus/hyg) (CC BY-SA 4.0; the converted files `stars.bin` and the star list in `sky.json` are
+under the same licence). Constellation figures: d3-celestial, © 2015 Olaf Frohn (BSD-3-Clause).
+Photos of planets, stars and places on the Moon: see the app's About tab and cards.
 City data: GeoNames (CC BY 4.0). Fonts: IBM Plex Sans Thai and Trirong (SIL OFL 1.1, see `Astrea/Resources/OFL-fonts.txt`).

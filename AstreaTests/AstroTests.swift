@@ -28,6 +28,27 @@ final class AstroTests: XCTestCase {
         XCTAssertEqual(Astro.findPhase(180, t), 1798076076532.752, accuracy: 1)
     }
 
+    /// Reference: JPL Horizons, geocentric, 2026-12-19 and 2027-05-16 00:00 UTC.
+    func testLibrationMatchesJPL() {
+        let a = Astro.moonGeom(1797638400000, lat, lon)
+        XCTAssertEqual(a.libLon, -7.84, accuracy: 0.1); XCTAssertEqual(a.libLat, -5.48, accuracy: 0.1); XCTAssertEqual(a.pa, -21.72, accuracy: 0.1)
+        let b = Astro.moonGeom(1810425600000, lat, lon)
+        XCTAssertEqual(b.libLon, 4.54, accuracy: 0.1); XCTAssertEqual(b.libLat, 4.70, accuracy: 0.1); XCTAssertEqual(b.pa, 22.41, accuracy: 0.1)
+    }
+
+    /// Reference: JPL Horizons, Bangkok, 2026-12-19 11:43 UTC.
+    func testPositionsMatchJPL() {
+        for (n, alt, az) in [("moon", 73.158, 87.493), ("sun", -11.707, 248.463), ("saturn", 76.518, 162.632), ("jupiter", -46.097, 53.328)] {
+            let h = Astro.altaz(n, 1797680580000, lat, lon)
+            XCTAssertEqual(h.alt, alt, accuracy: 0.05, n); XCTAssertEqual(Astro.n180(az - h.az) * Astro.cosd(alt), 0, accuracy: 0.05, n)
+        }
+    }
+
+    func testMatrixAgreesWithHorizonTransform() {
+        let e = EqToHorizon(lst: 123.4, lat: lat), v = Astro.eqV(40, 25), a = e.apply(v), b = e.matrix.apply(v)
+        XCTAssertEqual(a.x, b.x, accuracy: 1e-12); XCTAssertEqual(a.y, b.y, accuracy: 1e-12); XCTAssertEqual(a.z, b.z, accuracy: 1e-12)
+    }
+
     func testHorizonTransformAgreesWithAltAz() {
         let st = Astro.pos("sun", t), v = EqToHorizon(lst: Astro.lst(t, lon), lat: lat).apply(Astro.eqV(st.ra, st.dec))
         let h = Astro.horiz(st.ra, st.dec, Astro.lst(t, lon), lat), (az, alt) = azAlt(v)
@@ -36,10 +57,14 @@ final class AstroTests: XCTestCase {
 
     func testCatalogAndCitiesLoad() {
         let c = Catalog()
-        XCTAssertEqual(c.stars.count, 114); XCTAssertEqual(c.planets.count, 7); XCTAssertEqual(c.milkyWay.count, 850)
+        XCTAssertEqual(c.stars.count, 2841); XCTAssertEqual(c.planets.count, 7); XCTAssertEqual(c.constellations.count, 88)
+        XCTAssertEqual(c.byId["Sirius"]?.conId, "CMa"); XCTAssertEqual(c.features.count, 31)
+        for f in c.features { XCTAssertNotNil(c.placePhoto(f), f.name) }
+        for n in ["moon_color", "moon_slope", "mw"] { XCTAssertNotNil(Pixels(n, "webp", scale: 8), n) }
+        for (n, e) in [("quad", "vert"), ("moon", "frag"), ("sky", "frag"), ("stars", "vert"), ("stars", "frag"), ("stars", "bin")] { XCTAssertNotNil(resourceURL(n, e), n) }
         let p = Places()
         XCTAssertGreaterThan(p.cities.count, 30000)
         XCTAssertEqual(p.search("Chiang Mai").first?.cc, "TH")
-        XCTAssertNotNil(MoonRenderer.shared?.render(size: 64, phaseAngle: 90, limbAngle: 270))
+        XCTAssertNotNil(MoonRenderer.shared?.render(size: 64, chi: 270, i: 90))
     }
 }

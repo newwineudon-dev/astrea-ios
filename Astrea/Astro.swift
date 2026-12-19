@@ -1,4 +1,5 @@
 import Foundation
+import simd
 
 /// Positions of the Sun, Moon and planets (Paul Schlyter's method), ported from the ASTRÉA web page.
 /// Accuracy is about 1–2 arcminutes; rise and set times within a few minutes.
@@ -183,8 +184,30 @@ enum Astro {
         return out
     }
 
-    /// Bright-limb position angle, phase angle and parallactic angle of the Moon.
-    struct MoonGeom { let chi, i, q, alt, illum: Double }
+    struct MoonGeom {
+        /// Bright-limb position angle (from celestial north through east), phase angle and parallactic angle.
+        let chi, i, q, alt, illum: Double
+        /// Position angle of the Moon's north pole, and the sub-Earth point (optical libration).
+        let pa, libLon, libLat: Double
+        /// Turns a vector on the visible disc (x west, y north, z towards Earth) into lunar coordinates.
+        let body: M3
+        let moon: Pos, sun: Pos
+    }
+
+    /// Precession from J2000 to the equator and equinox of date (IAU 1976).
+    static func precession(_ t: Double) -> M3 {
+        let c = (t / day + 2440587.5 - 2451545) / 36525, c2 = c * c, c3 = c2 * c
+        let a = (2306.2181 * c + 0.30188 * c2 + 0.017998 * c3) / 3600
+        let z = (2306.2181 * c + 1.09468 * c2 + 0.018203 * c3) / 3600
+        let h = (2004.3109 * c - 0.42665 * c2 - 0.041833 * c3) / 3600
+        let ca = cosd(a), sa = sind(a), cz = cosd(z), sz = sind(z), ch = cosd(h), sh = sind(h)
+        return M3(V3(ca * ch * cz - sa * sz, -sa * ch * cz - ca * sz, -sh * cz),
+                  V3(ca * ch * sz + sa * cz, -sa * ch * sz + ca * cz, -sh * sz),
+                  V3(ca * sh, -sa * sh, ch))
+    }
+
+    /// Direction of the Sun seen from the Moon, in the disc frame.
+    static func sunVec(_ chi: Double, _ i: Double) -> V3 { V3(-sind(chi) * sind(i), cosd(chi) * sind(i), cosd(i)) }
 
     static func moonGeom(_ t: Double, _ lat: Double, _ lon: Double) -> MoonGeom {
         let s = pos("sun", t), m = pos("moon", t), da = s.ra - m.ra
@@ -193,7 +216,20 @@ enum Astro {
         let h = lst(t, lon) - m.ra
         let q = atan2d(sind(h), tand(lat) * cosd(m.dec) - sind(m.dec) * cosd(h))
         let alt = asind(sind(lat) * sind(m.dec) + cosd(lat) * cosd(m.dec) * cosd(h))
-        return MoonGeom(chi: chi, i: i, q: q, alt: alt, illum: (1 + cosd(i)) / 2)
+        // Optical libration and axis angle: Meeus, Astronomical Algorithms, ch. 53.
+        let d = dayNum(t), c = (d - 1.5) / 36525, inc = 1.54242
+        let om = 125.0445479 - 1934.1362891 * c + 0.0020754 * c * c
+        let ff = 93.272095 + 483202.0175233 * c - 0.0036539 * c * c
+        let w = m.lon - om, ec = 23.4393 - 3.563e-7 * d
+        let a = atan2d(sind(w) * cosd(m.lat) * cosd(inc) - sind(m.lat) * sind(inc), cosd(w) * cosd(m.lat))
+        let ll = n180(a - ff), lb = asind(-sind(w) * cosd(m.lat) * sind(inc) - sind(m.lat) * cosd(inc))
+        let x = sind(inc) * sind(om), y = sind(inc) * cosd(om) * cosd(ec) - cosd(inc) * sind(ec)
+        let pa = asind(hypot(x, y) * cosd(m.ra - atan2d(x, y)) / cosd(lb))
+        let o = V3(sind(ll) * cosd(lb), sind(lb), cosd(ll) * cosd(lb)), k = (1 - o.y * o.y).squareRoot()
+        let n = V3(-o.y * o.x / k, k, -o.y * o.z / k), e = simd_cross(n, o)
+        let cp = cosd(pa), sp = sind(pa)
+        let body = M3(e * cp - n * sp, e * sp + n * cp, o).t
+        return MoonGeom(chi: chi, i: i, q: q, alt: alt, illum: (1 + cosd(i)) / 2, pa: pa, libLon: ll, libLat: lb, body: body, moon: m, sun: s)
     }
 
     static func phaseName(_ p: Double) -> String {

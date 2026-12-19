@@ -44,10 +44,9 @@ struct Stat: View {
     }
 }
 
-/// Date, time and place controls at the bottom of the Moon and Sky screens.
+/// Date and time controls at the bottom of the Moon and Sky screens.
 struct TimeDock: View {
     @EnvironmentObject var vm: AppState
-    let onPlace: () -> Void
     var body: some View {
         VStack(spacing: 6) {
             HStack(spacing: 6) {
@@ -57,7 +56,7 @@ struct TimeDock: View {
                     .environment(\.calendar, Calendar(identifier: .buddhist)).environment(\.timeZone, vm.zone)
                 IconBtn(icon: "chevron.right", label: "วันถัดไป") { vm.shiftDays(1) }
                 Spacer(minLength: 0)
-                Pill(text: vm.place.name, icon: "mappin.and.ellipse", action: onPlace).frame(maxWidth: 170)
+                Pill(text: "วันนี้") { vm.setDay(Date()) }
             }
             HStack(spacing: 10) {
                 Text(vm.hm(vm.time)).font(F.plex(19, .medium)).foregroundStyle(C.ink).frame(width: 58, alignment: .leading).padding(.leading, 6)
@@ -96,6 +95,13 @@ final class Locator: NSObject, ObservableObject, CLLocationManagerDelegate {
     private func finish(_ l: CLLocation?) { let d = done; done = nil; DispatchQueue.main.async { d?(l) } }
 }
 
+/// Two numbers: latitude and longitude.
+private func coordinates(_ s: String) -> (Double, Double)? {
+    let p = s.split(whereSeparator: { $0 == "," || $0 == " " }).map { Double($0) }
+    guard p.count == 2, let la = p[0], let lo = p[1] else { return nil }
+    return (la, lo)
+}
+
 /// Choose any place on Earth: search 34,400 cities, type coordinates, or use the phone's location.
 struct PlaceSheet: View {
     @EnvironmentObject var vm: AppState
@@ -105,8 +111,6 @@ struct PlaceSheet: View {
     @State private var results: [(City, String?)] = []
     @State private var msg = ""
     @State private var loading = true
-
-    private static let coordRx = /^\s*(-?\d+(?:\.\d+)?)\s*[, ]\s*(-?\d+(?:\.\d+)?)\s*$/
 
     var body: some View {
         NavigationStack {
@@ -152,7 +156,7 @@ struct PlaceSheet: View {
         let r: [(City, String?)] = await Task.detached(priority: .userInitiated) {
             _ = places.cities.count
             func near(_ la: Double, _ lo: Double, _ n: Int) -> [(City, String?)] { places.nearest(la, lo, n).map { ($0.0, "\(Int($0.1)) กม.") } }
-            if let m = query.wholeMatch(of: PlaceSheet.coordRx), let la = Double(m.1), let lo = Double(m.2) {
+            if let (la, lo) = coordinates(query) {
                 return (-90...90).contains(la) && (-180...180).contains(lo) ? near(la, lo, 8) : []
             }
             if query.trimmingCharacters(in: .whitespaces).isEmpty { return near(here.lat, here.lon, 12) }
@@ -163,7 +167,7 @@ struct PlaceSheet: View {
     }
 
     private func submit() {
-        if let m = q.wholeMatch(of: PlaceSheet.coordRx), let la = Double(m.1), let lo = Double(m.2) { fromPoint(la, lo, nil) }
+        if let (la, lo) = coordinates(q), abs(la) <= 90, abs(lo) <= 180 { fromPoint(la, lo, nil) }
         else if let f = results.first { choose(vm.places.place(f.0)) }
     }
 

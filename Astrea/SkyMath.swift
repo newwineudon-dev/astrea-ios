@@ -13,6 +13,8 @@ struct EqToHorizon {
     init(lst: Double, lat: Double) {
         cL = cos(lst * Astro.d2r); sL = sin(lst * Astro.d2r); cP = cos(lat * Astro.d2r); sP = sin(lat * Astro.d2r)
     }
+    /// The same turn as a matrix (rows: east, north, up).
+    var matrix: M3 { M3(apply(V3(1, 0, 0)), apply(V3(0, 1, 0)), apply(V3(0, 0, 1))).t }
     func apply(_ v: V3) -> V3 {
         let cosH = cL * v.x + sL * v.y, sinH = sL * v.x - cL * v.y   // cos(dec)·cos(H), cos(dec)·sin(H)
         return V3(-sinH, v.z * cP - cosH * sP, v.z * sP + cosH * cP)
@@ -40,13 +42,6 @@ struct Projector {
         let x = w / 2 + focal * k * simd_dot(v, r), y = h / 2 - focal * k * simd_dot(v, u)
         guard x > -200, x < w + 200, y > -200, y < h + 200 else { return nil }
         return CGPoint(x: x, y: y)
-    }
-
-    /// Stereographic projection without clipping, for the horizon circle.
-    func raw(_ v: V3) -> CGPoint? {
-        let d = simd_dot(v, f); if d < -0.999 { return nil }
-        let k = 2 / (1 + d)
-        return CGPoint(x: w / 2 + focal * k * simd_dot(v, r), y: h / 2 - focal * k * simd_dot(v, u))
     }
 
     /// Focal length (points) giving a horizontal field of view of fovDeg.

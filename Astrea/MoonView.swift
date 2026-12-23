@@ -19,6 +19,7 @@ private struct HeroFrame: PreferenceKey {
 
 struct MoonView: View {
     @EnvironmentObject var vm: AppState
+    @Environment(\.verticalSizeClass) private var vertical
     let onPlace: () -> Void
     let onSky: () -> Void
     @State private var realSky = true
@@ -74,8 +75,9 @@ struct MoonView: View {
                     MoonHero(t: vm.time, g: g, cam: cam, realSky: realSky, names: names && hero.minY > -hero.height / 3, features: vm.catalog.features,
                              size: CGSize(width: geo.size.width, height: geo.size.height + top), center: CGPoint(x: hero.midX, y: hero.midY + top), radius: radius)
                         .frame(height: geo.size.height, alignment: .bottom)
+                        .transaction { $0.animation = nil } // turning the phone must not stretch the picture
                     C.bg.opacity(min(0.86, max(0, (heroTop - Double(hero.minY)) / Double(max(1, geo.size.height)) * 2))).ignoresSafeArea(edges: .top).allowsHitTesting(false)
-                    ScrollView { content(ph, c, g, geo.size.height * 0.62) }
+                    ScrollView { content(ph, c, g, heroHeight(geo.size.height)) }
                     if let f = picked {
                         VStack {
                             Spacer()
@@ -88,13 +90,16 @@ struct MoonView: View {
                 .coordinateSpace(name: "moon")
                 .onPreferenceChange(HeroFrame.self) { r in if heroTop == 0 { heroTop = Double(r.minY) }; hero = r }
             }
-            TimeDock().padding(10).frame(maxWidth: 640)
+            TimeDock().padding(10).frame(maxWidth: vertical == .compact ? 1000 : 640)
         }
         .onAppear {
             // Lets automated screenshots open a place: launch with `-moonPlace 13`.
             if let i = UserDefaults.standard.string(forKey: "moonPlace"), let k = Int(i), k < vm.catalog.features.count { picked = vm.catalog.features[k] }
         }
     }
+
+    /// Leaves room for the date and the name of the phase below the Moon.
+    private func heroHeight(_ h: CGFloat) -> CGFloat { vertical == .compact ? max(120, h - 90) : max(200, min(h * 0.62, h - 225)) }
 
     private func content(_ ph: Astro.Phase, _ c: Calc, _ g: Astro.MoonGeom, _ heroH: CGFloat) -> some View {
                 VStack(alignment: .leading, spacing: 0) {
@@ -169,7 +174,7 @@ struct MoonView: View {
             .accessibilityElement()
             .accessibilityLabel("ดวงจันทร์\(Astro.phaseName(ph.p)) สว่าง \(Int((ph.illum * 100).rounded()))% ลากเพื่อหมุน บีบเพื่อซูม")
             .overlay(alignment: .bottomTrailing) {
-                VStack(spacing: 8) {
+                (vertical == .compact ? AnyLayout(HStackLayout(spacing: 8)) : AnyLayout(VStackLayout(spacing: 8))) {
                     if cam.moved { IconBtn(icon: "arrow.counterclockwise", label: "กลับมุมเดิม") { cam.reset() } }
                     IconBtn(icon: "tag", label: "ชื่อบนดวงจันทร์", on: names) { names.toggle() }
                     IconBtn(icon: "location.north.line", label: realSky ? "หันตามที่เห็นบนฟ้าจริง" : "ทิศเหนืออยู่ด้านบน", on: realSky) { realSky.toggle() }

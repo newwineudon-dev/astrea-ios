@@ -64,6 +64,7 @@ private final class MoonSprites {
 private let cardinals: [(Double, String)] = [(0, "เหนือ"), (90, "ตะวันออก"), (180, "ใต้"), (270, "ตะวันตก")]
 
 struct SkyView: View {
+    @Environment(\.verticalSizeClass) private var vertical
     @EnvironmentObject var vm: AppState
     let onPlace: () -> Void
     @Binding var immersive: Bool
@@ -106,7 +107,7 @@ struct SkyView: View {
         .background(cam ? Color.black : C.bg)
         .onAppear {
             if frame.moonAltAz.alt > 0 { az0 = frame.moonAltAz.az }
-            if ProcessInfo.processInfo.arguments.contains("-screenshotSelect") { sel = Target(kind: "moon", id: "moon", name: "ดวงจันทร์", v: frame.moon) }
+            if ProcessInfo.processInfo.arguments.contains("-screenshotSelect") || UserDefaults.standard.bool(forKey: "screenshotSelect") { sel = Target(kind: "moon", id: "moon", name: "ดวงจันทร์", v: frame.moon) }
         }
         .onChange(of: ar) { on in on ? motion.start() : motion.stop() }
         .onChange(of: cam) { on in immersive = on; on ? camera.start() : camera.stop() }
@@ -329,7 +330,7 @@ struct SkyView: View {
                 TimeDock()
             }
         }
-        .padding(10).frame(maxWidth: 640)
+        .padding(10).frame(maxWidth: vertical == .compact ? 1000 : 640)
         .overlay {
             if tip {
                 ZStack {

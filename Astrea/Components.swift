@@ -47,15 +47,21 @@ struct Stat: View {
 /// Date and time controls at the bottom of the Moon and Sky screens.
 struct TimeDock: View {
     @EnvironmentObject var vm: AppState
+    @Environment(\.verticalSizeClass) private var vertical
+    @State private var choosing = false
+
     var body: some View {
-        VStack(spacing: 6) {
+        // A phone held sideways has little height, so everything shares one row.
+        let layout = vertical == .compact ? AnyLayout(HStackLayout(spacing: 12)) : AnyLayout(VStackLayout(spacing: 6))
+        layout {
             HStack(spacing: 6) {
                 IconBtn(icon: "chevron.left", label: "วันก่อนหน้า") { vm.shiftDays(-1) }
-                DatePicker("วันที่", selection: Binding(get: { vm.date(vm.time) }, set: { vm.setDay($0) }), displayedComponents: .date)
-                    .labelsHidden().environment(\.locale, Locale(identifier: "th_TH"))
-                    .environment(\.calendar, Calendar(identifier: .buddhist)).environment(\.timeZone, vm.zone)
+                Button { choosing = true } label: {
+                    Text(vm.shortDate).font(F.plex(15)).foregroundStyle(C.ink).lineLimit(1).minimumScaleFactor(0.8)
+                        .padding(.horizontal, 12).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).glass(11, rim: 0.18)
+                }
+                .buttonStyle(.plain).accessibilityLabel("เลือกวันที่ \(vm.fullDate)")
                 IconBtn(icon: "chevron.right", label: "วันถัดไป") { vm.shiftDays(1) }
-                Spacer(minLength: 0)
                 Pill(text: "วันนี้") { vm.setDay(Date()) }
             }
             HStack(spacing: 10) {
@@ -66,6 +72,18 @@ struct TimeDock: View {
             }
         }
         .padding(8).glass(16)
+        .sheet(isPresented: $choosing) {
+            ScrollView {
+                VStack(alignment: .trailing, spacing: 4) {
+                    Pill(text: "เสร็จ") { choosing = false }
+                    DatePicker("วันที่", selection: Binding(get: { vm.date(vm.time) }, set: { vm.setDay($0) }), displayedComponents: .date)
+                        .datePickerStyle(.graphical).labelsHidden().environment(\.locale, Locale(identifier: "th_TH"))
+                        .environment(\.calendar, Calendar(identifier: .buddhist)).environment(\.timeZone, vm.zone)
+                }
+                .padding(16)
+            }
+            .presentationDetents([.height(460), .large])
+        }
     }
 }
 

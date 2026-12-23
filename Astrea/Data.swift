@@ -249,6 +249,7 @@ final class AppState: ObservableObject {
     }
     func hm(_ t: Double?) -> String { t.map { fmt("HH:mm").string(from: date($0)) } ?? "—" }
     func dateText(_ t: Double, _ pattern: String = "d MMM") -> String { fmt(pattern).string(from: date(t)) }
+    var shortDate: String { fmt("EEE d MMM yyyy").string(from: date(time)) }
     var fullDate: String { fmt("EEEEที่ d MMMM yyyy").string(from: date(time)) }
     var tzLabel: String {
         let s = zone.secondsFromGMT(for: date(time)) / 60, a = abs(s)

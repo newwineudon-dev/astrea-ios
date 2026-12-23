@@ -44,6 +44,20 @@ final class AstroTests: XCTestCase {
         }
     }
 
+    /// Tapping where a place is drawn opens that place, also after turning the Moon.
+    @MainActor func testTapFindsPlace() throws {
+        let c = Catalog(), g = Astro.moonGeom(t, lat, lon), cam = MoonCam()
+        for turn in [0.0, 40] {
+            cam.drag(turn, turn / 2, radius: 150)
+            var n = 0
+            for f in c.features where f.kind == "c" && f.size >= 1.3 {
+                let p = cam.project(g, f.v, 150); if p.z < 0.4 { continue }
+                n += 1; XCTAssertEqual(cam.feature(at: CGPoint(x: p.x, y: p.y), g, c.features, radius: 150)?.name, f.name)
+            }
+            XCTAssertGreaterThan(n, 2)
+        }
+    }
+
     func testMatrixAgreesWithHorizonTransform() {
         let e = EqToHorizon(lst: 123.4, lat: lat), v = Astro.eqV(40, 25), a = e.apply(v), b = e.matrix.apply(v)
         XCTAssertEqual(a.x, b.x, accuracy: 1e-12); XCTAssertEqual(a.y, b.y, accuracy: 1e-12); XCTAssertEqual(a.z, b.z, accuracy: 1e-12)

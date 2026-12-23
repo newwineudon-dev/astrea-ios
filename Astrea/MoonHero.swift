@@ -139,6 +139,7 @@ struct FeatureCard: View {
     let f: Feature, maxHeight: CGFloat
     let onClose: () -> Void
     @State private var whole = false
+    private var photoHeight: CGFloat { min(210, max(100, maxHeight * 0.42)) }
 
     private var kind: String { f.kind == "m" ? "ทะเล (ที่ราบลาวา)" : f.kind == "c" ? "หลุมอุกกาบาต" : "จุดลงจอดยานอวกาศ" }
     private var place: String {
@@ -151,7 +152,7 @@ struct FeatureCard: View {
                 if let img = vm.catalog.placePhoto(f) {
                     Group {
                         if whole { Image(uiImage: img).resizable().scaledToFit() } else {
-                            Color.clear.frame(height: 210).overlay(Image(uiImage: img).resizable().scaledToFill()).clipped()
+                            Color.clear.frame(height: photoHeight).overlay(Image(uiImage: img).resizable().scaledToFill()).clipped()
                         }
                     }
                     .clipShape(RoundedRectangle(cornerRadius: 13)).contentShape(Rectangle())

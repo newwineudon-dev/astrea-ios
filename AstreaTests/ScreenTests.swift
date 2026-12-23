@@ -20,8 +20,32 @@ final class ScreenTests: XCTestCase {
             scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight))
         } else { scene.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait)) }
         try await Task.sleep(nanoseconds: UInt64((landscape ? 10 : wait) * 1e9))
+        return picture(w)
+    }
+
+    private func picture(_ w: UIWindow) -> UIImage {
         let f = UIGraphicsImageRendererFormat(); f.scale = 2; f.opaque = true
         return UIGraphicsImageRenderer(bounds: w.bounds, format: f).image { _ in w.drawHierarchy(in: w.bounds, afterScreenUpdates: true) }
+    }
+
+    /// Turns the phone while the Moon is on screen; the picture must fill the new shape.
+    private func turned() async throws -> [(String, UIImage)] {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        scene.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait))
+        let w = UIWindow(windowScene: scene)
+        w.rootViewController = UIHostingController(rootView: RootView().environmentObject(AppState()).preferredColorScheme(.dark).tint(C.cream))
+        w.makeKeyAndVisible(); defer { w.isHidden = true }
+        try await Task.sleep(nanoseconds: 6_000_000_000)
+        scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight))
+        var out: [(String, UIImage)] = []
+        for s in [4, 8] {
+            try await Task.sleep(nanoseconds: UInt64(s) * 1_000_000_000)
+            var gl: [CGRect] = []
+            func find(_ v: UIView) { if v is SkyGLView { gl.append(v.convert(v.bounds, to: nil)) }; v.subviews.forEach(find) }
+            find(w); print("SCREEN turned +\(s)", w.bounds, "GL", gl)
+            out.append(("7-moon-turned" + (s == 4 ? "-early" : ""), picture(w)))
+        }
+        return out
     }
 
     /// Average brightness (0–255) of part of a picture, given as fractions of its size.
@@ -39,9 +63,10 @@ final class ScreenTests: XCTestCase {
         let cases: [(String, [String: Any], Bool)] = [
             ("1-moon", [:], false), ("2-place", ["moonPlace": "13"], false), ("3-sky", ["tab": "sky"], false),
             ("4-sky-info", ["tab": "sky", "screenshotSelect": true], false), ("5-calendar", ["tab": "calendar"], false),
-            ("6-about", ["tab": "about"], false), ("7-moon-turned", [:], true), ("8-moon-wide", [:], true), ("9-sky-wide", ["tab": "sky"], true), ("10-place-wide", ["moonPlace": "13"], true),
+            ("6-about", ["tab": "about"], false), ("8-moon-wide", [:], true), ("9-sky-wide", ["tab": "sky"], true), ("10-place-wide", ["moonPlace": "13"], true),
         ]
         var text = ""
+        for (n, i) in try await turned() { text += "\(n) \(try XCTUnwrap(i.jpegData(compressionQuality: 0.8)).base64EncodedString())\n" }
         for (name, s, wide) in cases {
             let i = try await show(s, landscape: wide)
             text += "\(name) \(try XCTUnwrap(i.jpegData(compressionQuality: 0.8)).base64EncodedString())\n"
